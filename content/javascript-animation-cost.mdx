@@ -1,0 +1,199 @@
+---
+title: "My headline was invisible for 2.4 seconds, and Lighthouse never noticed"
+publishedAt: "2026-12-08"
+summary: "What the JavaScript on this site actually pays for: an entrance animation that hid the page until hydration, a Markdown parser shipped to the browser by accident, and a stat counter that showed 0%."
+---
+
+In [the last post](/blog/portfolio-performance-audit) I cut this site from 3.4 MB to 551 KB, mostly by fixing images and fonts. I ended it by saying that what was left was mostly JavaScript. This post is about that JavaScript: what it costs, what it pays for, and one cost that no score was measuring.
+
+## Where the bytes go
+
+I wanted to know which libraries the home page's JavaScript comes from, not just how big it is. Next.js prints a "First Load JS" number per route at build time, but doesn't break it down. Source maps can, because every minified byte maps back to a source file, and the path of that file says which package it came from.
+
+So I built once with `productionBrowserSourceMaps: true`, took only the scripts the home page actually requests, and summed the mapped bytes per package. Grouped, the home page's **665 KB of minified JavaScript (201 KB gzipped)** broke down like this:
+
+- **About 220 KB: Next.js runtime, including React DOM.** It's the framework's fixed cost, and every page pays it.
+- **About 130 KB: Framer Motion.**
+- **About 87 KB: a Markdown parser.** That's `react-markdown` plus the unified, micromark and mdast packages it depends on.
+- **19 KB: `tailwind-merge`.**
+
+The Markdown line surprised me. Markdown on this site is written by me, at build time, in a data file. Nothing about it needs to run in a visitor's browser.
+
+## Leak 1: a Markdown parser shipped to the browser
+
+`ProjectCard` renders each project's description with `react-markdown`. That's fine on the server. The problem was the first line of the file:
+
+```tsx
+"use client";
+```
+
+The card had one interactive part, a demo video that plays on hover. To get `useState` for it, the whole file had become a client component. In the App Router, `"use client"` marks a boundary: that module and **everything it imports** ship to the browser. So the Markdown parser came along with the video player.
+
+The fix was to move the interactive part into its own file, so the boundary goes around the video player and nothing else:
+
+```tsx
+// hover-video.tsx
+"use client";
+
+export function HoverVideo({ src, poster, title, className }: Props) {
+  const ref = useRef<HTMLVideoElement>(null);
+  const [playing, setPlaying] = useState(false);
+  // ...
+}
+```
+
+```tsx
+// project-card.tsx (no "use client": a server component again)
+import { HoverVideo } from "@/components/hover-video";
+import Markdown from "react-markdown";
+```
+
+`ProjectCard` now runs on the server, renders its Markdown to HTML there, and sends only `HoverVideo` to the browser. The page gets the same markup, and those 87 KB are now completely gone from the browser bundle.
+
+**The rule I took from this:** put `"use client"` on the smallest component that needs it (a leaf), not on the component that contains one.
+
+## Leak 2: the animation that hid the page
+
+Almost every section on the home page fades in with `BlurFade`, a small wrapper around Framer Motion that's popular in portfolio templates:
+
+```tsx
+<motion.div
+  initial="hidden"
+  animate="visible"
+  variants={{
+    hidden: { y: 6, opacity: 0, filter: "blur(6px)" },
+    visible: { y: -6, opacity: 1, filter: "blur(0px)" },
+  }}
+>
+```
+
+This looks harmless until you read the HTML the server actually sends. I counted **30 elements** that arrive like this, including the main headline:
+
+```html
+<div style="opacity:0;filter:blur(6px);transform:translateY(6px)"><h1>
+```
+
+`initial="hidden"` is rendered into the HTML as an inline style. The animation to `visible` can only start once React has hydrated, which means after all the JavaScript has downloaded, parsed and run. Until then, the headline is in the page but invisible.
+
+### Measuring what a visitor sees
+
+Lighthouse's default mode simulates a slow phone instead of loading the page on one, so I wrote a small Puppeteer script that does it for real: Chrome with Slow 4G (150 ms latency, 1.6 Mbps) and a 4× CPU slowdown, a fresh cache for each of 5 runs. On every animation frame it multiplies the opacity of the `<h1>` and all its ancestors, and records when that product first goes above 0 and when it reaches 1.
+
+```js
+const tick = () => {
+  let o = 1;
+  for (let n = h1; n && n !== document.body; n = n.parentElement)
+    o *= +getComputedStyle(n).opacity;
+  if (o > 0 && heroStart == null) heroStart = performance.now();
+  if (o >= 0.999) { heroFull = performance.now(); return; }
+  requestAnimationFrame(tick);
+};
+```
+
+The medians:
+
+- First Contentful Paint: **756 ms**
+- Headline starts fading in: **2,752 ms**
+- Headline fully visible: **3,168 ms** (runs between 3,128 and 3,194 ms)
+
+For **2.4 seconds** the page had painted, but the one line that says who this site belongs to wasn't on screen.
+
+### Why no metric caught it
+
+The browser's own LCP for those same runs was **756 ms**. It picked the About paragraph, which is simply the largest block of text and isn't animated. Lighthouse picked the same paragraph. Both were reporting correctly. LCP measures when the *largest* element paints, not when the *important* one does, and an animated headline is neither large nor counted while its opacity is 0.
+
+This is the main lesson of the post: **a good LCP doesn't mean the page is visible.** If you animate content in, check when that content actually appears.
+
+### The fix: animate with CSS
+
+The animation itself was never the problem; waiting for JavaScript to start it was. CSS animations start on first paint, so I rewrote `BlurFade` as a plain `div` with a class. It keeps the same look and the same API, so none of the 15 places that use it changed:
+
+```css
+@keyframes blur-fade-in {
+  from { opacity: 0; filter: blur(6px); transform: translateY(6px); }
+  to   { opacity: 1; filter: blur(0);   transform: translateY(-6px); }
+}
+
+.blur-fade {
+  animation: blur-fade-in 0.4s ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .blur-fade { animation: none; }
+}
+```
+
+```tsx
+const BlurFade = ({ children, className, duration = 0.4, delay = 0 }: BlurFadeProps) => (
+  <div
+    className={cn("blur-fade", className)}
+    style={{ animationDuration: `${duration}s`, animationDelay: `${0.04 + delay}s` }}
+  >
+    {children}
+  </div>
+);
+```
+
+`animation-fill-mode: both` (the `both` in the shorthand) keeps each element hidden during its stagger delay, so the cascade looks the same as before. Without `"use client"`, `BlurFade` is now a server component too. The new version also respects `prefers-reduced-motion`, which the old one didn't.
+
+## Leak 3: "0% accuracy"
+
+With the animations fixed, I loaded the page with JavaScript disabled to see what was still waiting on it. The stats strip at the top read **"0+ years"**, **"0% basket-prediction accuracy"** and **"~0 min"**.
+
+The count-up component started from `useState(0)` and only counted to the real value after hydration. On a slow connection, a visitor sees zeros for about as long as the headline used to be invisible. A count-up is decoration; the number is the content.
+
+Now the server renders the real number, and the count-up only runs when it can't be mistaken for missing data:
+
+```tsx
+const [current, setCurrent] = useState(value); // real value in the HTML
+
+useEffect(() => {
+  const observer = new IntersectionObserver(([entry]) => {
+    if (firstCallback) {
+      firstCallback = false;
+      if (entry.isIntersecting) observer.disconnect(); // on screen: keep it
+      else setCurrent(0); // off screen: arm the count-up
+      return;
+    }
+    // ...count up with requestAnimationFrame when it scrolls into view
+  });
+  observer.observe(ref.current);
+}, [value]);
+```
+
+If the strip is already on screen when JavaScript arrives, as it is on a normal visit, it never flashes back to 0. If the page loads scrolled down (a link to `/#projects`, say), it counts up when you scroll back to it. This version uses `IntersectionObserver` and `requestAnimationFrame` directly instead of Framer Motion. That doesn't shrink the bundle yet, because other components still use Framer Motion, but it's one less thing tied to it.
+
+## Results
+
+Home page, scripts it requests (without the polyfills modern browsers skip):
+
+- Minified: **665 KB → 538 KB**
+- Gzipped: **201 KB → 163 KB**
+- Next.js "First Load JS": **189 KB → 150 KB** for `/`, and **135 KB → 94 KB** for `/blog`
+- Elements hidden until hydration: **30 → 0**
+
+Slow 4G, 4× CPU, median of 5:
+
+- First Contentful Paint: **756 ms → 764 ms** (no change)
+- Headline fully visible: **3,168 ms → 1,239 ms**
+- Browser LCP: **756 ms → 764 ms** (no change, still the About paragraph)
+
+Lighthouse mobile:
+
+- Home: **88 → 89**
+- Blog post: **96 → 96**
+
+The headline now appears almost two seconds earlier on a slow phone, and Lighthouse moved by one point. Both are correct; they measure different things.
+
+## What's left
+
+**Framer Motion is still about 125 KB of the bundle.** It runs the dock's magnification effect, the expandable timeline and the resume cards. Unlike the entrance animations, those respond to the user, so they're features, not decoration. They could be rewritten with CSS transitions or loaded lazily, but that would change how the interactive parts feel. It's a design decision first and a performance one second.
+
+**The avatar still needs JavaScript.** With JavaScript disabled, the profile photo shows the "SA" fallback, because the Radix `Avatar` component only shows the image after a client-side load check. The photo itself is 7 KB, but it waits for the whole bundle.
+
+## What I took from this
+
+1. **Measure what the visitor is waiting for, not just what the metric picks.** LCP was fine the whole time, and the headline was invisible.
+2. **`initial={{ opacity: 0 }}` in a server-rendered app means "invisible until hydration".** Use CSS for entrance animations; keep JavaScript for animations that respond to input.
+3. **`"use client"` belongs on leaves.** It pulls in everything the file imports, and a single `useState` brought 87 KB of Markdown parsing with it.
+4. **Load the page with JavaScript off once.** It's the fastest way to see everything that's waiting on hydration. It found both the hidden headline and the "0%" stats.
