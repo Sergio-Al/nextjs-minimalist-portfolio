@@ -1,0 +1,159 @@
+---
+title: "Auditing my own portfolio: 3.4 MB to 551 KB, and the fix that made LCP worse"
+publishedAt: "2026-12-08"
+summary: "A Lighthouse audit of this site: a 1.5 MB avatar, a render-blocking font stylesheet, a video nobody pressed play on, and why the first round of fixes moved the wrong number."
+---
+
+This site is a small Next.js page with a résumé, a few project cards and a blog. It has no backend to slow it down, no third-party scripts and no ads, so I assumed it was fast. I hadn't measured it, so I ran an audit to find out.
+
+This post covers what Lighthouse found, what I changed, and one result I didn't expect: the first round of fixes made the headline LCP number *worse*, even though the page got faster. That second part is the more useful lesson.
+
+## How I measured
+
+Lighthouse numbers vary from run to run, so the setup matters:
+
+- A **production build** (`pnpm build && pnpm start`), never the dev server.
+- **Lighthouse 12**, mobile preset, default simulated throttling.
+- **Three runs per page**, reporting the median. I tested the home page and one blog post.
+
+```bash
+npx lighthouse http://localhost:3123/ \
+  --only-categories=performance \
+  --output=json --output-path=home-1.json \
+  --chrome-flags="--headless=new"
+```
+
+The JSON report has much more in it than the score. Most of this post comes from three parts of it: `render-blocking-resources`, `total-byte-weight` and the LCP breakdown.
+
+## The baseline
+
+The **home page** scored **75**, with runs at 69, 75 and 83. That spread is itself a symptom: a page whose result depends on a few large downloads finishing in time varies a lot from run to run.
+
+- First Contentful Paint: **3.45 s**
+- Largest Contentful Paint: **4.51 s**
+- Cumulative Layout Shift: **0.021** (7 shifts)
+- Total transfer: **3,482 KB**
+
+The **blog post** scored **95**, but its FCP was **2.12 s**. That's slow for a page that is mostly text.
+
+Two problems explained almost all of it.
+
+## Problem 1: the fonts blocked rendering
+
+The first line of `globals.css` was this:
+
+```css
+@import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@300;400;500;600;700&family=Geist+Mono:wght@400;500;600&display=swap');
+```
+
+`display=swap` makes people think font loading is handled. It isn't. `swap` controls what happens *after* the browser knows about the font. The stylesheet that declares it is a CSS `@import` to another origin. The browser has to finish the page's CSS, discover the import, open a connection to `fonts.googleapis.com`, download that CSS, and only then can it paint. Lighthouse estimated **1.1 to 1.2 seconds** of render-blocking on every page, including the text-only blog post.
+
+The fix is `next/font`, which downloads fonts at build time and serves them from your own domain. It also generates a size-adjusted fallback font, so swapping to the web font barely moves the layout:
+
+```tsx
+import { Instrument_Serif } from "next/font/google";
+import localFont from "next/font/local";
+
+const geistSans = localFont({
+  src: "./fonts/geist-latin.woff2",
+  weight: "100 900",
+  variable: "--font-geist-sans",
+});
+
+const instrumentSerif = Instrument_Serif({
+  weight: "400",
+  style: ["normal", "italic"],
+  subsets: ["latin"],
+  variable: "--font-instrument-serif",
+});
+```
+
+The existing CSS variables then point at the generated ones (`--font-sans: var(--font-geist-sans), ui-sans-serif, ...`), so no component had to change.
+
+I'll come back to why Geist goes through `localFont` instead of the `geist` npm package.
+
+## Problem 2: a 1.5 MB photo shown at 80 pixels
+
+The largest file on the home page was `me.png`: **1,581,616 bytes** for a 1024×1024 PNG displayed in an 80 px circle (112 px on desktop). The company and school logos had the same problem: nine PNGs totaling **724 KB**, all shown at 48 px or smaller.
+
+They were plain `<img>` tags inside the shadcn `Avatar` component, so `next/image` never touched them. I resized them once at build time instead of rewriting the component:
+
+```bash
+# 320px covers the 112px avatar on a 3x screen
+cwebp -q 82 -resize 320 320 public/me.png -o public/optimized/me.webp
+
+# logos: longest side 160px
+cwebp -q 85 -alpha_q 90 -resize 160 0 public/hansa-crm.png -o public/optimized/hansa-crm.webp
+```
+
+- Avatar: **1,544 KB → 7 KB**
+- Logos: **724 KB → 48 KB**
+
+On a mobile connection, 2.2 MB of images is a few seconds of bandwidth spent on pixels nobody sees.
+
+## Problem 3: the video nobody played
+
+The third-largest download was a **572 KB `.mov`**: the demo for my GraphQL project card. The card only plays its video on hover or tap. The other two project cards already handled this with a `poster` image and `preload="none"`. This one had no poster, so it fell back to `preload="metadata"`, and Chrome downloaded 572 KB of it on page load anyway. `preload` is a hint, and "metadata" can mean a lot more than you expect.
+
+The fix was one frame, pulled out with ffmpeg and used as the poster:
+
+```bash
+ffmpeg -ss 1 -i graph-ql-demo.mov -frames:v 1 -vf "scale=720:-2" poster.png
+cwebp -q 80 poster.png -o public/optimized/project-graphql.webp
+```
+
+## Round one: a faster page with a worse LCP
+
+After those three fixes, the home page looked like this:
+
+- FCP: 3.45 s → **0.91 s**
+- Transfer: 3,482 KB → **814 KB**
+- CLS: 0.021 → **0.003**
+- LCP: 4.51 s → **5.57 s**
+
+LCP got a full second *worse*, and 92% of it was reported as "render delay" on a paragraph of plain server-rendered text. My first guess was the entrance animations, but that paragraph isn't animated.
+
+The explanation is in how Lighthouse measures by default. It doesn't load the page on a slow phone. It loads it at full speed, records every request, and then **simulates** a slow 4G phone from that dependency graph (this model is called Lantern). Every byte requested before LCP in the fast run gets charged to the simulated LCP.
+
+The report also includes the *observed* values from the fast run:
+
+- Observed LCP, baseline: **491 ms**
+- Observed LCP, after round one: **161 ms**
+
+So the page really was three times faster. What changed was *what it requested before LCP*. The `geist` npm package, which I'd used for convenience, ships **unsubsetted** font files at about 70 KB each, and `next/font` preloads them at high priority. Google's latin subset of the same variable font is 29 KB. On top of that, the poster JPEGs of the two featured project cards (290 KB) were still downloading early.
+
+## Round two: fewer bytes before LCP
+
+- **Geist via `next/font/local`** using Google's latin-subset variable files: **29 KB** for Geist, **23 KB** for Geist Mono.
+- **No preload for Geist Mono.** It only styles small labels, so it shouldn't compete with the text that triggers LCP (`preload: false`).
+- **Featured posters as WebP** at 1344 px wide, twice their 672 px display width: **290 KB → 113 KB**.
+
+## Final numbers
+
+**Home page**, Lighthouse mobile, median of three:
+
+- Score: **75 → 88** (runs: 88, 88, 89)
+- FCP: **3.45 s → 1.06 s**
+- LCP: **4.51 s → 3.92 s**
+- CLS: **0.021 → 0.003**
+- Transfer: **3,482 KB → 551 KB**
+- Observed LCP (unthrottled): **491 ms → 108 ms**
+
+**Blog post:**
+
+- Score: **95 → 96**
+- FCP: **2.12 s → 1.06 s**
+- LCP: **2.47 s → 2.77 s**
+- Observed LCP (unthrottled): **552 ms → 85 ms**
+
+The blog post's simulated LCP didn't improve. Before LCP, it downloads about the same bytes as before (261 KB then, 276 KB now): the same three font files, just from my own domain instead of Google's. Removing the render-blocking stylesheet halved FCP. LCP is now limited by the font bytes themselves, and a 300 ms difference sits within the simulation's error. I'm reporting it as unchanged, not as a win.
+
+## What I took from this
+
+1. **Measure before optimizing, then measure again.** I would have guessed JavaScript was the problem. It wasn't: total blocking time was 0 to 14 ms throughout. The real costs were one photo, one `@import` and one video.
+2. **`display=swap` doesn't fix render-blocking.** It decides what happens after the font is discovered, not how long discovering it takes.
+3. **Check sizes against display size.** A 1024 px image in an 80 px box gets past code review because nobody looks at file sizes in a diff.
+4. **Lighthouse's default LCP is a simulation.** Read `observedLargestContentfulPaint` next to it. When they disagree, look at what's requested before LCP, because that's what the simulation charges you for.
+5. **A convenient package isn't automatically optimized.** The `geist` package works fine, but it skips the subsetting that Google Fonts does for you.
+
+What's left is mostly JavaScript: about 170 KB of chunks, some of it never used on the page according to Lighthouse, plus the Framer Motion entrance animations. That's a different tradeoff, between how the page feels and what it costs, and it's a good topic for the next post.
