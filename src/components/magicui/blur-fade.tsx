@@ -1,61 +1,30 @@
-"use client";
-
-import { AnimatePresence, motion, useInView, Variants } from "framer-motion";
-import { useRef } from "react";
+import { cn } from "@/lib/utils";
 
 interface BlurFadeProps {
   children: React.ReactNode;
   className?: string;
-  variant?: {
-    hidden: { y: number };
-    visible: { y: number };
-  };
+  /** Seconds. */
   duration?: number;
+  /** Seconds, added to a small base delay. */
   delay?: number;
-  yOffset?: number;
-  inView?: boolean;
-  inViewMargin?: string;
-  blur?: string;
 }
-const BlurFade = ({
-  children,
-  className,
-  variant,
-  duration = 0.4,
-  delay = 0,
-  yOffset = 6,
-  inView = false,
-  inViewMargin = "-50px",
-  blur = "6px",
-}: BlurFadeProps) => {
-  const ref = useRef(null);
-  // @ts-ignore
-  const inViewResult = useInView(ref, { once: true, margin: inViewMargin });
-  const isInView = !inView || inViewResult;
-  const defaultVariants: Variants = {
-    hidden: { y: yOffset, opacity: 0, filter: `blur(${blur})` },
-    visible: { y: -yOffset, opacity: 1, filter: `blur(0px)` },
-  };
-  const combinedVariants = variant || defaultVariants;
-  return (
-    <AnimatePresence>
-      <motion.div
-        ref={ref}
-        initial="hidden"
-        animate={isInView ? "visible" : "hidden"}
-        exit="hidden"
-        variants={combinedVariants}
-        transition={{
-          delay: 0.04 + delay,
-          duration,
-          ease: "easeOut",
-        }}
-        className={className}
-      >
-        {children}
-      </motion.div>
-    </AnimatePresence>
-  );
-};
+
+/**
+ * Entrance animation in plain CSS (`.blur-fade` in globals.css).
+ *
+ * This used to be a Framer Motion component. Its server-rendered HTML had
+ * `opacity: 0` inline, so the content stayed invisible until the page's
+ * JavaScript loaded and hydrated: about 2.4 s after first paint on a throttled
+ * phone. A CSS animation starts on first paint, needs no JavaScript and works
+ * in a server component.
+ */
+const BlurFade = ({ children, className, duration = 0.4, delay = 0 }: BlurFadeProps) => (
+  <div
+    className={cn("blur-fade", className)}
+    style={{ animationDuration: `${duration}s`, animationDelay: `${0.04 + delay}s` }}
+  >
+    {children}
+  </div>
+);
 
 export default BlurFade;

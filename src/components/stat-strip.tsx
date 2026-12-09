@@ -1,6 +1,5 @@
 "use client";
 
-import { animate, useInView, useReducedMotion } from "framer-motion";
 import { useEffect, useRef, useState } from "react";
 
 export interface Stat {
@@ -10,26 +9,58 @@ export interface Stat {
   label: string;
 }
 
+const DURATION_MS = 1400;
+const easeOutExpo = (p: number) => (p === 1 ? 1 : 1 - Math.pow(2, -10 * p));
+
+/**
+ * Server-renders the real number. The count-up only runs if the strip scrolls
+ * into view after hydration, so a visitor never sees "0%" while JavaScript
+ * loads, and a strip that's already on screen never flashes back to 0.
+ */
 function CountUp({ value, delay }: { value: number; delay: number }) {
   const ref = useRef<HTMLSpanElement>(null);
-  const inView = useInView(ref, { once: true, margin: "-40px" });
-  const reduceMotion = useReducedMotion();
-  const [current, setCurrent] = useState(0);
+  const [current, setCurrent] = useState(value);
 
   useEffect(() => {
-    if (!inView) return;
-    if (reduceMotion) {
-      setCurrent(value);
-      return;
-    }
-    const controls = animate(0, value, {
-      duration: 1.4,
-      delay,
-      ease: [0.16, 1, 0.3, 1],
-      onUpdate: (v) => setCurrent(Math.round(v)),
-    });
-    return () => controls.stop();
-  }, [inView, reduceMotion, value, delay]);
+    const el = ref.current;
+    if (!el || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+
+    let raf = 0;
+    let timer = 0;
+    let firstCallback = true;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (firstCallback) {
+          firstCallback = false;
+          if (entry.isIntersecting) {
+            observer.disconnect(); // already visible: keep the real number
+          } else {
+            setCurrent(0); // off screen: arm the count-up for later
+          }
+          return;
+        }
+        if (!entry.isIntersecting) return;
+        observer.disconnect();
+        timer = window.setTimeout(() => {
+          const start = performance.now();
+          const tick = (now: number) => {
+            const p = Math.min(1, (now - start) / DURATION_MS);
+            setCurrent(Math.round(value * easeOutExpo(p)));
+            if (p < 1) raf = requestAnimationFrame(tick);
+          };
+          raf = requestAnimationFrame(tick);
+        }, delay * 1000);
+      },
+      { rootMargin: "0px 0px -40px 0px" }
+    );
+    observer.observe(el);
+
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(raf);
+      clearTimeout(timer);
+    };
+  }, [value, delay]);
 
   return <span ref={ref}>{current}</span>;
 }
