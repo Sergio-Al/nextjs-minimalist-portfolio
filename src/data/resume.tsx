@@ -18,7 +18,7 @@ export const DATA = {
     { value: 91, suffix: "%", label: "basket-prediction accuracy" },
     { value: 5, prefix: "~", suffix: " min", label: "incident diagnosis, down from 2+ hours" },
   ],
-  avatarUrl: "/me.png",
+  avatarUrl: "/optimized/me.webp",
   skills: [
     // Frontend Frameworks & Libraries
     "React",
@@ -115,7 +115,7 @@ export const DATA = {
       badges: [],
       location: "La Paz, BO",
       title: "Technical Lead, Data & AI Platforms",
-      logoUrl: "/hansa-crm.png",
+      logoUrl: "/optimized/hansa-crm.webp",
       start: "Feb 2026",
       end: "Present",
       description:
@@ -128,7 +128,7 @@ export const DATA = {
       badges: [],
       location: "La Paz, BO",
       title: "Technical Lead, SaaS Area",
-      logoUrl: "/hansa-crm.png",
+      logoUrl: "/optimized/hansa-crm.webp",
       start: "Feb 2025",
       end: "Feb 2026",
       description:
@@ -141,7 +141,7 @@ export const DATA = {
       badges: [],
       location: "La Paz, BO",
       title: "Full-Stack SaaS Engineer",
-      logoUrl: "/hansa-crm.png",
+      logoUrl: "/optimized/hansa-crm.webp",
       start: "Sep 2023",
       end: "Jan 2025",
       description:
@@ -154,7 +154,7 @@ export const DATA = {
       badges: [],
       location: "La Paz, BO",
       title: "CRM Engineer",
-      logoUrl: "/hansa-automotriz.png",
+      logoUrl: "/optimized/hansa-automotriz.webp",
       start: "Apr 2022",
       end: "May 2023",
       description:
@@ -166,7 +166,7 @@ export const DATA = {
       badges: [],
       location: "Remote",
       title: "Web Frontend Developer",
-      logoUrl: "/groupcisc.png",
+      logoUrl: "/optimized/groupcisc.webp",
       start: "Feb 2021",
       end: "Nov 2021",
       description:
@@ -178,7 +178,7 @@ export const DATA = {
       href: "https://www.agetic.gob.bo/",
       location: "La Paz, BO",
       title: "Backend Engineering Intern",
-      logoUrl: "/agetic-bolivia.png",
+      logoUrl: "/optimized/agetic-bolivia.webp",
       start: "Aug 2019",
       end: "Jan 2020",
       description:
@@ -190,7 +190,7 @@ export const DATA = {
       school: "Udemy",
       href: "https://www.udemy.com/",
       degree: "Online courses",
-      logoUrl: "/udemy.png",
+      logoUrl: "/optimized/udemy.webp",
       start: "2016",
       end: "Today",
     },
@@ -198,7 +198,7 @@ export const DATA = {
       school: "CETI Bolivia",
       href: "https://cetifhce.umsa.bo/",
       degree: "English Language",
-      logoUrl: "/ceti.png",
+      logoUrl: "/optimized/ceti.webp",
       start: "2022",
       end: "2023",
     },
@@ -206,7 +206,7 @@ export const DATA = {
       school: "Infocal",
       href: "https://fundacioninfocal.edu.bo/",
       degree: "Mobile Development and Hardware",
-      logoUrl: "/infocal.png",
+      logoUrl: "/optimized/infocal.webp",
       start: "2022",
       end: "2023",
     },
@@ -214,7 +214,7 @@ export const DATA = {
       school: "Salesian University of Bolivia",
       href: "https://www.usalesiana.edu.bo/principal/es",
       degree: "Bachelor's Degree of Computer Science (BCS)",
-      logoUrl: "/university.png",
+      logoUrl: "/optimized/university.webp",
       start: "2015",
       end: "2019",
     },
@@ -222,7 +222,7 @@ export const DATA = {
       school: "Puerto de Rosario High School",
       href: "https://www.facebook.com/p/UE-T%C3%A9cnico-Human%C3%ADstico-Puerto-de-Rosario-100076142356609/",
       degree: "Humanities",
-      logoUrl: "/school.png",
+      logoUrl: "/optimized/school.webp",
       start: "2003",
       end: "2014",
     },
@@ -263,7 +263,7 @@ export const DATA = {
         },
       ],
       // 2.5 min of the live dashboard (simulate-route.mts, 3 drivers) at 10x speed.
-      image: "/project-fleettrack.jpg",
+      image: "/optimized/project-fleettrack.webp",
       video: "/project-fleettrack.mp4",
     },
     {
@@ -297,7 +297,7 @@ export const DATA = {
         },
       ],
       // Guided tour of the CRM showcase in dark mode (Jev in mock mode), 1.2x speed.
-      image: "/project-hybrid-decisions.jpg",
+      image: "/optimized/project-hybrid-decisions.webp",
       video: "/project-hybrid-decisions.mp4",
     },
     {
@@ -385,7 +385,8 @@ export const DATA = {
           icon: <Icons.github className="size-3" />,
         },
       ],
-      image: "",
+      // Poster keeps the .mov from downloading until someone plays it.
+      image: "/optimized/project-graphql.webp",
       video:
         "https://pub-72acd541d99f4d32b35ac387f462301e.r2.dev/graph-ql-demo.mov",
     },
